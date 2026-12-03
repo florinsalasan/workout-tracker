@@ -1,11 +1,12 @@
 {
-    "name": "workout_tracker",
-    "short_name": "workout_tracker",
+    "name": "Workout Tracker",
+    "short_name": "Workouts",
     "start_url": ".",
+    "scope": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#131313",
+    "theme_color": "#131313",
+    "description": "Personal strength & workout tracker — offline-first PWA.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -31,8 +31,7 @@ class DatabaseHelper {
   }
 
   Future<Database> _initDB(String filePath) async {
-    final dbPath = await getDatabasesPath();
-    final path = join(dbPath, filePath);
+    final path = kIsWeb ? filePath : join(await getDatabasesPath(), filePath);
     final db = await openDatabase(path,
         version: 5, onCreate: _createDB, onUpgrade: _onUpgrade);
     await seedDefaultExercisesAndTags(db);

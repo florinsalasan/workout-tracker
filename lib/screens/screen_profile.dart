@@ -1,8 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/user_preferences_provider.dart';
+import '../services/apple_health_shortcut_service.dart';
+import '../services/backup_service.dart';
 import '../services/db_helpers.dart';
 import '../services/health_connect_service.dart';
+import '../widgets/apple_health_shortcut_dialog.dart';
+import '../widgets/backup_import_dialog.dart';
 import '../widgets/sliver_layout.dart';
 import '../widgets/strong_import_dialog.dart';
 
@@ -80,20 +85,49 @@ class ProfileScreen extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  _buildSettingsGroup(
-                    context,
-                    'Health Connect',
-                    _buildHealthConnectItems(context, userPreferences),
-                  ),
+                  if (AppleHealthShortcutService.isAppleShortcutPlatform)
+                    _buildSettingsGroup(
+                      context,
+                      'Apple Health (Shortcuts)',
+                      _buildAppleHealthShortcutItems(context, userPreferences),
+                    )
+                  else
+                    _buildSettingsGroup(
+                      context,
+                      'Health Connect',
+                      _buildHealthConnectItems(context, userPreferences),
+                    ),
                   const SizedBox(height: 16),
                   _buildSettingsGroup(
                     context,
                     'Data & Migration',
                     [
                       ListTile(
+                        leading: const Icon(Icons.file_download_outlined),
+                        title: const Text('Export Backup (JSON)'),
+                        subtitle: const Text(
+                          'Save all workouts, templates, exercises, weight & settings',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _handleExportBackup(context),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.restore),
+                        title: const Text('Import Backup (JSON)'),
+                        subtitle: const Text(
+                          'Restore or merge a Workout Tracker JSON backup file',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => BackupImportDialog.show(context),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
                         leading: const Icon(Icons.file_upload_outlined),
                         title: const Text('Import from Strong'),
-                        subtitle: const Text('Import workouts, sets, and exercise history from Strong CSV'),
+                        subtitle: const Text(
+                          'Import workouts, sets, and exercise history from Strong CSV',
+                        ),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => StrongImportDialog.show(context),
                       ),
@@ -107,6 +141,109 @@ class ProfileScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  List<Widget> _buildAppleHealthShortcutItems(
+    BuildContext context,
+    UserPreferences userPreferences,
+  ) {
+    final isEnabled = userPreferences.appleHealthShortcutEnabled;
+    return [
+      SwitchListTile(
+        secondary: Icon(
+          isEnabled ? Icons.favorite : Icons.favorite_border,
+          color: isEnabled ? Colors.redAccent : null,
+        ),
+        title: const Text('Apple Health via Shortcuts'),
+        subtitle: const Text(
+          'Prompt to log finished workouts into Apple Health via Apple Shortcuts (no \$99 dev account needed)',
+        ),
+        value: isEnabled,
+        onChanged: (value) {
+          userPreferences.setAppleHealthShortcutEnabled(value);
+        },
+      ),
+      const Divider(height: 1),
+      ListTile(
+        leading: const Icon(Icons.drive_file_rename_outline),
+        title: const Text('Shortcut Name'),
+        subtitle: Text(userPreferences.appleHealthShortcutName),
+        trailing: const Icon(Icons.edit, size: 20, color: Colors.grey),
+        onTap: () => _showShortcutNameDialog(context, userPreferences),
+      ),
+      const Divider(height: 1),
+      ListTile(
+        leading: const Icon(Icons.help_outline),
+        title: const Text('Setup Guide & Test'),
+        subtitle: const Text(
+          '3-step instructions to create the Apple Shortcut on your iPhone',
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => AppleHealthShortcutDialog.show(context),
+      ),
+    ];
+  }
+
+  void _showShortcutNameDialog(
+    BuildContext context,
+    UserPreferences userPreferences,
+  ) {
+    final controller = TextEditingController(
+      text: userPreferences.appleHealthShortcutName,
+    );
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Apple Shortcut Name'),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            labelText: 'Exact shortcut name in iOS Shortcuts',
+            hintText: UserPreferences.defaultAppleHealthShortcutName,
+            border: OutlineInputBorder(),
+          ),
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              userPreferences.setAppleHealthShortcutName(controller.text);
+              Navigator.pop(context);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _handleExportBackup(BuildContext context) async {
+    try {
+      final saved = await BackupService().exportAndSaveBackup();
+      if (!context.mounted) return;
+      if (saved != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              kIsWeb
+                  ? 'Backup downloaded ($saved).'
+                  : 'Backup saved successfully.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to export backup: $e'),
+        ),
+      );
+    }
   }
 
   List<Widget> _buildHealthConnectItems(

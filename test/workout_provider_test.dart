@@ -145,9 +145,11 @@ void main() {
       expect(state.exercises[0].name, 'Bench Press');
       expect(state.exercises[0].sets.length, 2);
       expect(state.exercises[0].sets[0].weight, 100000.0);
+      expect(state.exercises[0].sets[0].previousSetData.weight, '100000.0');
       expect(state.exercises[0].sets[0].reps, 5);
       expect(state.exercises[0].sets[0].rpe, 8);
       expect(state.exercises[0].sets[1].weight, 110000.0);
+      expect(state.exercises[0].sets[1].previousSetData.weight, '110000.0');
       expect(state.exercises[0].sets[1].reps, 3);
       expect(state.exercises[0].sets[1].rpe, 9);
       expect(state.exercises[1].name, 'Pull Up');

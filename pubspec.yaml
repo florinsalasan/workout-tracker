@@ -47,6 +47,9 @@ dependencies:
   csv: ^8.0.0
   file_picker: ^13.1.0
   health: ^13.0.0
+  sqflite_common_ffi_web: ^1.1.1
+  url_launcher: ^6.3.3
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_test:

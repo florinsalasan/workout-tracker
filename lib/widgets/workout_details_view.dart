@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:workout_tracker/models/workout_model.dart';
 import 'package:workout_tracker/providers/user_preferences_provider.dart';
+import 'package:workout_tracker/services/apple_health_shortcut_service.dart';
 import 'package:workout_tracker/services/db_helpers.dart';
 import 'package:workout_tracker/services/mass_unit_conversions.dart';
 import '../screens/workout_edit_screen.dart';
@@ -22,6 +23,21 @@ class _WorkoutDetailsViewState extends State<WorkoutDetailsView> {
   void initState() {
     super.initState();
     _workout = widget.workout;
+  }
+
+  Future<void> _logToAppleHealthShortcut() async {
+    final launched =
+        await AppleHealthShortcutService.instance.logWorkout(_workout);
+    if (!mounted) return;
+    if (!launched) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not open Apple Shortcuts. Make sure your shortcut is set up in Profile → Apple Health (Shortcuts).',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _openEdit() async {
@@ -50,6 +66,12 @@ class _WorkoutDetailsViewState extends State<WorkoutDetailsView> {
       appBar: AppBar(
         title: const Text('Workout Details'),
         actions: [
+          if (AppleHealthShortcutService.isAppleShortcutPlatform)
+            IconButton(
+              icon: const Icon(Icons.favorite_border),
+              tooltip: 'Log to Apple Health (Shortcuts)',
+              onPressed: _logToAppleHealthShortcut,
+            ),
           IconButton(
             icon: const Icon(Icons.edit),
             tooltip: 'Edit workout',

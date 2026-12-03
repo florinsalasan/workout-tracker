@@ -61,25 +61,36 @@ class ExerciseTrackingWidget extends StatelessWidget {
                 ),
                 if (!isReordering) ...[
                   Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: showIntensity ? 12.0 : 16.0,
+                      vertical: 8.0,
+                    ),
                     child: Row(
                       children: [
-                        const SizedBox(width: 30, child: Text('Set', textAlign: TextAlign.center)),
-                        const SizedBox(width: 12),
-                        const Expanded(flex: 3, child: Text('Previous', textAlign: TextAlign.center)),
-                        const SizedBox(width: 12),
+                        SizedBox(
+                          width: showIntensity ? 24 : 28,
+                          child: const Text('Set', textAlign: TextAlign.center),
+                        ),
+                        SizedBox(width: showIntensity ? 6 : 10),
+                        const Expanded(
+                          flex: 3,
+                          child: Text('Previous', textAlign: TextAlign.center),
+                        ),
+                        SizedBox(width: showIntensity ? 6 : 10),
                         Expanded(
-                          flex: 2,
+                          flex: 3,
                           child: Text(
                             weightUnit,
                             textAlign: TextAlign.center,
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        const Expanded(flex: 2, child: Text('Reps', textAlign: TextAlign.center)),
+                        SizedBox(width: showIntensity ? 6 : 10),
+                        const Expanded(
+                          flex: 2,
+                          child: Text('Reps', textAlign: TextAlign.center),
+                        ),
                         if (showIntensity) ...[
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 6),
                           Expanded(
                             flex: 2,
                             child: Text(
@@ -88,8 +99,11 @@ class ExerciseTrackingWidget extends StatelessWidget {
                             ),
                           ),
                         ],
-                        const SizedBox(width: 12),
-                        const SizedBox(width: 44, child: Text('Done', textAlign: TextAlign.center)),
+                        SizedBox(width: showIntensity ? 6 : 10),
+                        SizedBox(
+                          width: showIntensity ? 36 : 40,
+                          child: const Text('Done', textAlign: TextAlign.center),
+                        ),
                       ],
                     ),
                   ),

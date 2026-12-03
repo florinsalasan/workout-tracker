@@ -6,9 +6,9 @@ import '../models/workout_model.dart';
 import '../models/workout_template_model.dart';
 import '../providers/history_provider.dart';
 import '../providers/user_preferences_provider.dart';
+import '../services/apple_health_shortcut_service.dart';
 import '../services/db_helpers.dart';
 import '../services/health_connect_service.dart';
-import '../services/mass_unit_conversions.dart';
 import 'package:workout_tracker/widgets/single_set_tracking.dart';
 
 class WorkoutState extends ChangeNotifier {
@@ -171,6 +171,24 @@ class WorkoutState extends ChangeNotifier {
     await historyProvider.addCompletedWorkout(completedWorkout);
     notifyListeners();
     cancelWorkout();
+
+    if (AppleHealthShortcutService.isAppleShortcutPlatform &&
+        _userPreferences.appleHealthShortcutEnabled &&
+        context.mounted) {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 8),
+          content: const Text('Workout saved!'),
+          action: SnackBarAction(
+            label: 'Log to Apple Health',
+            onPressed: () {
+              AppleHealthShortcutService.instance.logWorkout(completedWorkout);
+            },
+          ),
+        ),
+      );
+    }
   }
 
   Future<String?> _showTemplateNameDialog(BuildContext context) async {
@@ -354,20 +372,19 @@ class WorkoutState extends ChangeNotifier {
 
   void startWorkoutFromTemplate(WorkoutTemplate template) {
     startWorkout();
-    final weightUnit = _userPreferences.weightUnit;
     for (var ex in template.exercises) {
       final overlayEx = OverlayExercise(name: ex.name);
       if (ex.sets.isEmpty) {
         overlayEx.addSet(0, 0, const PreviousSetData('0', '0'));
       } else {
         for (var s in ex.sets) {
-          final displayWeight =
-              WeightConverter.convertFromGrams(s.weight.round(), weightUnit);
+          // Keep raw grams in PreviousSetData to match addExercise/swapExercise;
+          // SetTrackingWidget converts from grams to the active display unit.
           overlayEx.addSet(
             s.weight,
             s.reps,
             PreviousSetData(
-              displayWeight.toStringAsFixed(1),
+              s.weight.toStringAsFixed(1),
               s.reps.toString(),
             ),
             rpe: s.rpe,

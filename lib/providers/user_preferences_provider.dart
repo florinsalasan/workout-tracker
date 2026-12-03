@@ -12,6 +12,11 @@ class UserPreferences extends ChangeNotifier {
   static const String _historyViewModeKey = 'history_view_mode'; // 'list', 'calendar'
   static const String _healthConnectEnabledKey = 'health_connect_enabled';
   static const String _healthConnectAutoSyncKey = 'health_connect_auto_sync';
+  static const String _appleHealthShortcutEnabledKey =
+      'apple_health_shortcut_enabled';
+  static const String _appleHealthShortcutNameKey =
+      'apple_health_shortcut_name';
+  static const String defaultAppleHealthShortcutName = 'Log Workout Tracker';
   
   static final UserPreferences _instance = UserPreferences._internal();
 
@@ -30,6 +35,8 @@ class UserPreferences extends ChangeNotifier {
   String _historyViewMode = 'list'; // 'list', 'calendar'
   bool _healthConnectEnabled = false;
   bool _healthConnectAutoSync = true;
+  bool _appleHealthShortcutEnabled = false;
+  String _appleHealthShortcutName = defaultAppleHealthShortcutName;
   
   // Base Units (Stored as integers for weight to match DB!)
   double _baseHeightCm = 0.0;
@@ -41,6 +48,8 @@ class UserPreferences extends ChangeNotifier {
   String get historyViewMode => _historyViewMode;
   bool get healthConnectEnabled => _healthConnectEnabled;
   bool get healthConnectAutoSync => _healthConnectAutoSync;
+  bool get appleHealthShortcutEnabled => _appleHealthShortcutEnabled;
+  String get appleHealthShortcutName => _appleHealthShortcutName;
   
   // Raw getters if needed for analytics elsewhere
   double get rawHeightCm => _baseHeightCm;
@@ -85,6 +94,11 @@ class UserPreferences extends ChangeNotifier {
     _historyViewMode = prefs.getString(_historyViewModeKey) ?? 'list';
     _healthConnectEnabled = prefs.getBool(_healthConnectEnabledKey) ?? false;
     _healthConnectAutoSync = prefs.getBool(_healthConnectAutoSyncKey) ?? true;
+    _appleHealthShortcutEnabled =
+        prefs.getBool(_appleHealthShortcutEnabledKey) ?? false;
+    _appleHealthShortcutName =
+        prefs.getString(_appleHealthShortcutNameKey) ??
+            defaultAppleHealthShortcutName;
     _baseHeightCm = prefs.getDouble(_heightCmKey) ?? 0.0;
     _baseWeightGrams = prefs.getInt(_weightGKey) ?? 0; 
     notifyListeners();
@@ -143,6 +157,91 @@ class UserPreferences extends ChangeNotifier {
       await prefs.setBool(_healthConnectAutoSyncKey, autoSync);
       notifyListeners();
     }
+  }
+
+  Future<void> setAppleHealthShortcutEnabled(bool enabled) async {
+    if (_appleHealthShortcutEnabled != enabled) {
+      _appleHealthShortcutEnabled = enabled;
+      final prefs = await _getPrefs();
+      await prefs.setBool(_appleHealthShortcutEnabledKey, enabled);
+      notifyListeners();
+    }
+  }
+
+  Future<void> setAppleHealthShortcutName(String name) async {
+    final trimmed = name.trim();
+    final effective =
+        trimmed.isNotEmpty ? trimmed : defaultAppleHealthShortcutName;
+    if (_appleHealthShortcutName != effective) {
+      _appleHealthShortcutName = effective;
+      final prefs = await _getPrefs();
+      await prefs.setString(_appleHealthShortcutNameKey, effective);
+      notifyListeners();
+    }
+  }
+
+  /// Restores profile settings from an imported backup map without logging
+  /// duplicate body weight entries or triggering external Health Connect syncs.
+  Future<void> restoreFromBackup(Map<String, dynamic> data) async {
+    final prefs = await _getPrefs();
+
+    final weightUnitVal = data['weightUnit'] as String?;
+    if (weightUnitVal == 'kg' || weightUnitVal == 'lbs') {
+      _weightUnit = weightUnitVal!;
+      await prefs.setString(_weightUnitKey, _weightUnit);
+    }
+
+    final heightUnitVal = data['heightUnit'] as String?;
+    if (heightUnitVal == 'cm' || heightUnitVal == 'ft') {
+      _heightUnit = heightUnitVal!;
+      await prefs.setString(_heightUnitKey, _heightUnit);
+    }
+
+    final intensityVal = data['intensityMode'] as String?;
+    if (intensityVal == 'none' ||
+        intensityVal == 'rpe' ||
+        intensityVal == 'rir') {
+      _intensityMode = intensityVal!;
+      await prefs.setString(_intensityModeKey, _intensityMode);
+    }
+
+    final historyViewVal = data['historyViewMode'] as String?;
+    if (historyViewVal == 'list' || historyViewVal == 'calendar') {
+      _historyViewMode = historyViewVal!;
+      await prefs.setString(_historyViewModeKey, _historyViewMode);
+    }
+
+    final heightCmVal = (data['heightCm'] as num?)?.toDouble();
+    if (heightCmVal != null && heightCmVal >= 0) {
+      _baseHeightCm = heightCmVal;
+      await prefs.setDouble(_heightCmKey, _baseHeightCm);
+    }
+
+    final weightGVal = (data['weightGrams'] as num?)?.round();
+    if (weightGVal != null && weightGVal >= 0) {
+      _baseWeightGrams = weightGVal;
+      await prefs.setInt(_weightGKey, _baseWeightGrams);
+    }
+
+    final shortcutEnabledVal = data['appleHealthShortcutEnabled'] as bool?;
+    if (shortcutEnabledVal != null) {
+      _appleHealthShortcutEnabled = shortcutEnabledVal;
+      await prefs.setBool(
+        _appleHealthShortcutEnabledKey,
+        _appleHealthShortcutEnabled,
+      );
+    }
+
+    final shortcutNameVal = data['appleHealthShortcutName'] as String?;
+    if (shortcutNameVal != null && shortcutNameVal.trim().isNotEmpty) {
+      _appleHealthShortcutName = shortcutNameVal.trim();
+      await prefs.setString(
+        _appleHealthShortcutNameKey,
+        _appleHealthShortcutName,
+      );
+    }
+
+    notifyListeners();
   }
 
   // --- SMART SETTERS ---

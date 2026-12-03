@@ -198,44 +198,56 @@ class SetTrackingWidgetState extends State<SetTrackingWidget> {
         final showIntensity = _userPreferences.intensityMode != 'none';
         final intensityLabel =
             _userPreferences.intensityMode == 'rir' ? 'RIR' : 'RPE';
+        final double horizontalPadding = showIntensity ? 12.0 : 16.0;
+        final double columnGap = showIntensity ? 6.0 : 10.0;
+        final double setColWidth = showIntensity ? 24.0 : 28.0;
+        final double doneColWidth = showIntensity ? 36.0 : 40.0;
+        final prevWeightGrams =
+            double.tryParse(currentSet.previousSetData.weight) ?? 0.0;
+        final hasPreviousData =
+            prevWeightGrams > 0 && currentSet.previousSetData.reps != '0';
+        final previousLabel = hasPreviousData
+            ? "${WeightConverter.convertFromGrams(prevWeightGrams.round(), weightUnit).toStringAsFixed(1)} $weightUnit × ${currentSet.previousSetData.reps}"
+            : '-';
 
         return Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 16.0,
+          padding: EdgeInsets.symmetric(
+            horizontal: horizontalPadding,
             vertical: 4.0,
           ),
           child: Row(
             children: [
               SizedBox(
-                width: 30,
+                width: setColWidth,
                 child: Text(
                   '${widget.setIndex + 1}',
                   style: Theme.of(context).textTheme.bodyMedium,
                   textAlign: TextAlign.center,
                 ),
               ),
-              const SizedBox(width: 12),
+              SizedBox(width: columnGap),
               Expanded(
                 flex: 3,
-                child: Text(
-                  currentSet.previousSetData.weight == '0.0' ||
-                          currentSet.previousSetData.weight == '0' ||
-                          currentSet.previousSetData.reps == '0'
-                      ? '-'
-                      : "${WeightConverter.convertFromGrams(double.parse(currentSet.previousSetData.weight).round(), weightUnit).toStringAsFixed(1)} $weightUnit x ${currentSet.previousSetData.reps}",
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: 14,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    previousLabel,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
               ),
-              const SizedBox(width: 12),
+              SizedBox(width: columnGap),
               Expanded(
-                flex: 2,
+                flex: 3,
                 child: TextField(
                   controller: _weightController,
                   focusNode: _weightFocusNode,
+                  style: const TextStyle(fontSize: 14),
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
@@ -253,12 +265,13 @@ class SetTrackingWidgetState extends State<SetTrackingWidget> {
                   onChanged: (_) => _updateWorkoutState(),
                 ),
               ),
-              const SizedBox(width: 12),
+              SizedBox(width: columnGap),
               Expanded(
                 flex: 2,
                 child: TextField(
                   controller: _repsController,
                   focusNode: _repsFocusNode,
+                  style: const TextStyle(fontSize: 14),
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                     hintText: 'Reps',
@@ -275,12 +288,13 @@ class SetTrackingWidgetState extends State<SetTrackingWidget> {
                 ),
               ),
               if (showIntensity) ...[
-                const SizedBox(width: 12),
+                SizedBox(width: columnGap),
                 Expanded(
                   flex: 2,
                   child: TextField(
                     controller: _intensityController,
                     focusNode: _intensityFocusNode,
+                    style: const TextStyle(fontSize: 14),
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
                       hintText: intensityLabel,
@@ -297,9 +311,9 @@ class SetTrackingWidgetState extends State<SetTrackingWidget> {
                   ),
                 ),
               ],
-              const SizedBox(width: 12),
+              SizedBox(width: columnGap),
               SizedBox(
-                width: 44,
+                width: doneColWidth,
                 child: IconButton(
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
