@@ -1,7 +1,7 @@
 // Offline-first PWA Service Worker for Workout Tracker.
 // Uses network-first with cache fallback so updates apply automatically when
 // online, while the full app shell, SQLite WASM, and assets work offline.
-const CACHE_NAME = 'workout-tracker-pwa-v2';
+const CACHE_NAME = 'workout-tracker-pwa-v3';
 
 const PRECACHE_URLS = [
   './',
