@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:workout_tracker/widgets/workout_overlay.dart';
@@ -47,34 +48,44 @@ class MainScreenState extends State<MainScreen> {
             ],
           ),
           // Standard Material 3 Bottom Navigation
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: workoutState.currentTabIndex,
-            onDestinationSelected: (index) => _handleTabTap(context, workoutState, index),
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.add_circle_outline),
-                selectedIcon: Icon(Icons.add_circle),
-                label: 'Workout',
+          bottomNavigationBar: MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              padding: MediaQuery.of(context).padding.copyWith(
+                bottom: kIsWeb
+                    ? MediaQuery.of(context).padding.bottom.clamp(0.0, 12.0)
+                    : MediaQuery.of(context).padding.bottom,
               ),
-              NavigationDestination(
-                icon: Icon(Icons.history),
-                label: 'History',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.analytics_outlined),
-                selectedIcon: Icon(Icons.analytics),
-                label: 'Analytics',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.list_alt),
-                label: 'Exercises',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.person_outline),
-                selectedIcon: Icon(Icons.person),
-                label: 'Profile',
-              ),
-            ],
+            ),
+            child: NavigationBar(
+              height: 62,
+              selectedIndex: workoutState.currentTabIndex,
+              onDestinationSelected: (index) => _handleTabTap(context, workoutState, index),
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.add_circle_outline),
+                  selectedIcon: Icon(Icons.add_circle),
+                  label: 'Workout',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.history),
+                  label: 'History',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.analytics_outlined),
+                  selectedIcon: Icon(Icons.analytics),
+                  label: 'Analytics',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.list_alt),
+                  label: 'Exercises',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.person_outline),
+                  selectedIcon: Icon(Icons.person),
+                  label: 'Profile',
+                ),
+              ],
+            ),
           ),
         );
       },
