@@ -33,6 +33,15 @@
       padding: 0;
       background-color: #F9F9F9;
       overscroll-behavior: none;
+      touch-action: manipulation;
+    }
+    /* Prevent iOS Safari from auto-zooming on focused inputs (<16px triggers zoom).
+       Flutter renders the visible text on canvas, so 16px on the hidden DOM input
+       stops Safari auto-zoom without changing the visual font size. */
+    input, textarea, select,
+    flt-text-editing-host input,
+    flt-text-editing-host textarea {
+      font-size: 16px !important;
     }
     @media (prefers-color-scheme: dark) {
       html, body {
@@ -44,6 +53,27 @@
 <body>
   <script src="flutter_bootstrap.js" async></script>
   <script>
+    // Also enforce 16px font-size on inputs inside Flutter's shadow DOM if any,
+    // and prevent stuck pinch-zoom or scroll offset on iOS Safari PWAs.
+    document.addEventListener('focusin', function (e) {
+      var target = (e.composedPath && e.composedPath()[0]) || e.target;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        target.style.setProperty('font-size', '16px', 'important');
+      }
+    }, true);
+
+    document.addEventListener('focusout', function () {
+      setTimeout(function () {
+        if (window.scrollY !== 0 || window.scrollX !== 0) {
+          window.scrollTo(0, 0);
+        }
+      }, 50);
+    }, true);
+
+    document.addEventListener('gesturestart', function (e) {
+      e.preventDefault();
+    }, { passive: false });
+
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
         navigator.serviceWorker.register('./pwa_sw.js').catch(function () {});
