@@ -51,6 +51,7 @@ class MainScreenState extends State<MainScreen> {
           bottomNavigationBar: MediaQuery(
             data: MediaQuery.of(context).copyWith(
               padding: MediaQuery.of(context).padding.copyWith(
+                top: 0.0,
                 bottom: kIsWeb
                     ? MediaQuery.of(context).padding.bottom.clamp(0.0, 12.0)
                     : MediaQuery.of(context).padding.bottom,
