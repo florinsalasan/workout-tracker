@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:workout_tracker/models/periodization_models.dart';
 import 'package:workout_tracker/models/workout_model.dart';
 import 'package:workout_tracker/providers/user_preferences_provider.dart';
 import 'package:workout_tracker/services/apple_health_shortcut_service.dart';
@@ -18,11 +19,22 @@ class WorkoutDetailsView extends StatefulWidget {
 
 class _WorkoutDetailsViewState extends State<WorkoutDetailsView> {
   late CompletedWorkout _workout;
+  WorkoutCheckIn? _checkIn;
 
   @override
   void initState() {
     super.initState();
     _workout = widget.workout;
+    _loadCheckIn();
+  }
+
+  Future<void> _loadCheckIn() async {
+    if (_workout.id == null) return;
+    final ci =
+        await DatabaseHelper.instance.getWorkoutCheckInForWorkout(_workout.id!);
+    if (mounted) {
+      setState(() => _checkIn = ci);
+    }
   }
 
   Future<void> _logToAppleHealthShortcut() async {
@@ -84,6 +96,11 @@ class _WorkoutDetailsViewState extends State<WorkoutDetailsView> {
           padding: const EdgeInsets.all(16),
           children: [
             _buildHeader(context),
+            if (_checkIn != null &&
+                (_checkIn!.hasPreData || _checkIn!.hasPostData)) ...[
+              const SizedBox(height: 16),
+              _buildCheckInCard(context, _checkIn!),
+            ],
             const SizedBox(height: 24),
             _buildExerciseList(context),
           ],
@@ -112,6 +129,97 @@ class _WorkoutDetailsViewState extends State<WorkoutDetailsView> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildCheckInCard(BuildContext context, WorkoutCheckIn checkIn) {
+    final theme = Theme.of(context);
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: theme.dividerColor),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.auto_awesome,
+                    size: 18, color: theme.colorScheme.secondary),
+                const SizedBox(width: 8),
+                Text(
+                  'Recovery & Session Check-In',
+                  style: theme.textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.bold),
+                ),
+                if (checkIn.weekNumber != null) ...[
+                  const Spacer(),
+                  Text(
+                    checkIn.isDeload
+                        ? 'W${checkIn.weekNumber} • Deload'
+                        : 'Week ${checkIn.weekNumber}',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (checkIn.preReadiness != null)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      'Readiness: ${WorkoutCheckIn.readinessLabel(checkIn.preReadiness!)}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                if (checkIn.postSessionRpe != null)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      'Session RPE: ${checkIn.postSessionRpe}/10',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                if (checkIn.postFatigue != null)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      'Fatigue: ${WorkoutCheckIn.fatigueLabel(checkIn.postFatigue!)}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+              ],
+            ),
+            if (checkIn.preMuscleSoreness.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Pre-workout soreness: ${checkIn.preMuscleSoreness.entries.map((e) => '${e.key} (${WorkoutCheckIn.sorenessLabel(e.value)})').join(', ')}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            if (checkIn.postMuscleFeedback.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Post-workout feedback: ${checkIn.postMuscleFeedback.entries.map((e) => '${e.key}: ${MuscleFeedback.workloadLabel(e.value.workload)}${e.value.jointPain ? ' (joint pain)' : ''}').join(', ')}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 

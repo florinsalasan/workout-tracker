@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
+import '../models/periodization_models.dart';
 import '../providers/user_preferences_provider.dart';
 import 'db_helpers.dart';
 import 'file_export_helper.dart';
@@ -167,6 +168,58 @@ class BackupService {
       };
     }).toList();
 
+    // 4b. Mesocycles & check-ins (optional v1 extension)
+    final mesocycles = await _dbHelper.getAllMesocycles();
+    final mesocyclesJson = mesocycles.map((m) {
+      return {
+        'id': m.id,
+        'name': m.name,
+        'startDate': m.startDate.toIso8601String(),
+        'endDate': m.endDate?.toIso8601String(),
+        'accumulationWeeks': m.accumulationWeeks,
+        'includeDeload': m.includeDeload,
+        'currentWeek': m.currentWeek,
+        'nutritionPhase': m.nutritionPhase.dbValue,
+        'status': m.status.dbValue,
+        'deloadTriggeredEarly': m.deloadTriggeredEarly,
+        'slots': m.slots.map((s) {
+          return {
+            'id': s.id,
+            'slotOrder': s.slotOrder,
+            'dayOfWeek': s.dayOfWeek,
+            'label': s.label,
+            'templateName': s.templateName,
+          };
+        }).toList(),
+      };
+    }).toList();
+
+    final workoutIdToSig = <int, String>{};
+    for (final w in workouts) {
+      if (w.id != null) {
+        workoutIdToSig[w.id!] =
+            '${w.date.toIso8601String()}|${w.durationInSeconds}|${w.exercises.length}';
+      }
+    }
+    final checkInRows = await db.query('workout_checkins', orderBy: 'id ASC');
+    final checkInsJson = checkInRows.map((r) {
+      final ci = WorkoutCheckIn.fromMap(r);
+      return {
+        'workoutSig': ci.workoutId != null ? workoutIdToSig[ci.workoutId!] : null,
+        'mesocycleId': ci.mesocycleId,
+        'mesocycleSlotId': ci.mesocycleSlotId,
+        'weekNumber': ci.weekNumber,
+        'isDeload': ci.isDeload,
+        'preReadiness': ci.preReadiness,
+        'preMuscleSoreness': ci.preMuscleSoreness,
+        'postSessionRpe': ci.postSessionRpe,
+        'postFatigue': ci.postFatigue,
+        'postMuscleFeedback': ci.postMuscleFeedback
+            .map((k, v) => MapEntry(k, v.toJson())),
+        'createdAt': ci.createdAt.toIso8601String(),
+      };
+    }).toList();
+
     // 5. Preferences
     Map<String, dynamic>? prefsJson;
     if (includePreferences) {
@@ -193,6 +246,8 @@ class BackupService {
       'workouts': workoutsJson,
       'templates': templatesJson,
       'bodyWeightLog': bodyWeightJson,
+      if (mesocyclesJson.isNotEmpty) 'mesocycles': mesocyclesJson,
+      if (checkInsJson.isNotEmpty) 'workoutCheckIns': checkInsJson,
     };
 
     return const JsonEncoder.withIndent('  ').convert(payload);
@@ -266,6 +321,12 @@ class BackupService {
     final bodyWeightList = (decoded['bodyWeightLog'] as List? ?? const [])
         .whereType<Map>()
         .toList();
+    final mesocyclesList = (decoded['mesocycles'] as List? ?? const [])
+        .whereType<Map>()
+        .toList();
+    final checkInsList = (decoded['workoutCheckIns'] as List? ?? const [])
+        .whereType<Map>()
+        .toList();
 
     int workoutsImported = 0;
     int workoutsSkipped = 0;
@@ -278,6 +339,9 @@ class BackupService {
 
     await db.transaction((txn) async {
       if (mode == BackupImportMode.replace) {
+        await txn.delete('workout_checkins');
+        await txn.delete('mesocycle_slots');
+        await txn.delete('mesocycles');
         await txn.delete('completed_sets');
         await txn.delete('completed_exercises');
         await txn.delete('workout_templates');
@@ -364,6 +428,8 @@ class BackupService {
         }
       }
 
+      final importedWorkoutSigToId = <String, int>{};
+
       for (final w in workoutsList) {
         final dateStr = w['date'] as String?;
         if (dateStr == null || DateTime.tryParse(dateStr) == null) continue;
@@ -386,6 +452,7 @@ class BackupService {
           'duration_in_seconds': duration,
           'name': workoutName,
         });
+        importedWorkoutSigToId[sig] = workoutId;
 
         for (final ex in exItems) {
           final exName = (ex['name'] as String? ?? '').trim();
@@ -487,6 +554,85 @@ class BackupService {
           'weight_g': weightG,
         });
         bodyWeightEntriesImported++;
+      }
+
+      // 4b. Mesocycles & workout check-ins
+      if (mesocyclesList.isNotEmpty || checkInsList.isNotEmpty) {
+        final templateRows = await txn.query('templates');
+        final templateNameToId = <String, int>{};
+        for (final r in templateRows) {
+          templateNameToId[(r['name'] as String).trim().toLowerCase()] =
+              r['id'] as int;
+        }
+
+        final oldMesoIdToNew = <int, int>{};
+        final oldSlotIdToNew = <int, int>{};
+
+        for (final m in mesocyclesList) {
+          final mName = (m['name'] as String? ?? 'Mesocycle').trim();
+          final startDate =
+              m['startDate'] as String? ?? DateTime.now().toIso8601String();
+          final newMesoId = await txn.insert('mesocycles', {
+            'name': mName,
+            'start_date': startDate,
+            'end_date': m['endDate'] as String?,
+            'accumulation_weeks': (m['accumulationWeeks'] as num?)?.toInt() ?? 4,
+            'include_deload': (m['includeDeload'] == false) ? 0 : 1,
+            'current_week': (m['currentWeek'] as num?)?.toInt() ?? 1,
+            'nutrition_phase':
+                NutritionPhase.fromDb(m['nutritionPhase'] as String?).dbValue,
+            'status': MesocycleStatus.fromDb(m['status'] as String?).dbValue,
+            'deload_triggered_early': (m['deloadTriggeredEarly'] == true) ? 1 : 0,
+          });
+          final oldMesoId = (m['id'] as num?)?.toInt();
+          if (oldMesoId != null) {
+            oldMesoIdToNew[oldMesoId] = newMesoId;
+          }
+
+          final slots = (m['slots'] as List? ?? const []).whereType<Map>();
+          for (final s in slots) {
+            final tName = (s['templateName'] as String? ?? '').trim().toLowerCase();
+            final templateId = templateNameToId[tName];
+            if (templateId == null) continue;
+            final newSlotId = await txn.insert('mesocycle_slots', {
+              'mesocycle_id': newMesoId,
+              'slot_order': (s['slotOrder'] as num?)?.toInt() ?? 0,
+              'day_of_week': (s['dayOfWeek'] as num?)?.toInt(),
+              'label': (s['label'] as String? ?? '').trim(),
+              'template_id': templateId,
+            });
+            final oldSlotId = (s['id'] as num?)?.toInt();
+            if (oldSlotId != null) {
+              oldSlotIdToNew[oldSlotId] = newSlotId;
+            }
+          }
+        }
+
+        for (final c in checkInsList) {
+          final workoutSig = c['workoutSig'] as String?;
+          final workoutId =
+              workoutSig != null ? importedWorkoutSigToId[workoutSig] : null;
+          final oldMesoId = (c['mesocycleId'] as num?)?.toInt();
+          final oldSlotId = (c['mesocycleSlotId'] as num?)?.toInt();
+
+          await txn.insert('workout_checkins', {
+            'workout_id': workoutId,
+            'mesocycle_id': oldMesoId != null ? oldMesoIdToNew[oldMesoId] : null,
+            'mesocycle_slot_id':
+                oldSlotId != null ? oldSlotIdToNew[oldSlotId] : null,
+            'week_number': (c['weekNumber'] as num?)?.toInt(),
+            'is_deload': (c['isDeload'] == true) ? 1 : 0,
+            'pre_readiness': (c['preReadiness'] as num?)?.toInt(),
+            'pre_muscle_soreness_json':
+                jsonEncode(c['preMuscleSoreness'] ?? const {}),
+            'post_session_rpe': (c['postSessionRpe'] as num?)?.toInt(),
+            'post_fatigue': (c['postFatigue'] as num?)?.toInt(),
+            'post_muscle_feedback_json':
+                jsonEncode(c['postMuscleFeedback'] ?? const {}),
+            'created_at':
+                c['createdAt'] as String? ?? DateTime.now().toIso8601String(),
+          });
+        }
       }
     });
 

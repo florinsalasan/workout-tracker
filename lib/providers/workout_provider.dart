@@ -2,13 +2,18 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 // Bring in your existing imports needed for the logic
+import 'package:provider/provider.dart';
+import '../models/periodization_models.dart';
 import '../models/workout_model.dart';
 import '../models/workout_template_model.dart';
 import '../providers/history_provider.dart';
+import '../providers/mesocycle_provider.dart';
 import '../providers/user_preferences_provider.dart';
 import '../services/apple_health_shortcut_service.dart';
 import '../services/db_helpers.dart';
 import '../services/health_connect_service.dart';
+import '../services/periodization_engine.dart';
+import '../widgets/post_workout_checkin_sheet.dart';
 import 'package:workout_tracker/widgets/single_set_tracking.dart';
 
 class WorkoutState extends ChangeNotifier {
@@ -20,12 +25,20 @@ class WorkoutState extends ChangeNotifier {
   int _currentTabIndex = 0;
   bool _isOverlayCollapsed = false;
   late UserPreferences _userPreferences;
+  Mesocycle? _activeMesocycle;
+  MesocycleSlot? _activeMesocycleSlot;
+  WorkoutCheckIn? _pendingPreCheckIn;
+  String? _activeWorkoutName;
 
   bool get isWorkoutActive => _isWorkoutActive;
   List<OverlayExercise> get exercises => _exercises;
   int get currentTabIndex => _currentTabIndex;
   bool get isOverlayCollapsed => _isOverlayCollapsed;
   DateTime? get workoutStartTime => _workoutStartTime;
+  Mesocycle? get activeMesocycle => _activeMesocycle;
+  MesocycleSlot? get activeMesocycleSlot => _activeMesocycleSlot;
+  WorkoutCheckIn? get pendingPreCheckIn => _pendingPreCheckIn;
+  String? get activeWorkoutName => _activeWorkoutName;
 
   WorkoutState() {
     _userPreferences = UserPreferences();
@@ -127,7 +140,44 @@ class WorkoutState extends ChangeNotifier {
     var completedWorkout = CompletedWorkout(
         date: now,
         exercises: finalExercises,
-        durationInSeconds: durationInSeconds);
+        durationInSeconds: durationInSeconds,
+        name: _activeWorkoutName);
+
+    WorkoutCheckIn? completedCheckIn;
+    if (_activeMesocycle != null && context.mounted) {
+      final exNames = finalExercises.map((e) => e.name).toList();
+      final tagsByEx =
+          await DatabaseHelper.instance.getTagsForExerciseNames(exNames);
+      final muscles =
+          PeriodizationEngine.distinctMusclesForExercises(exNames, tagsByEx);
+      final baseCheckIn = _pendingPreCheckIn ??
+          WorkoutCheckIn(
+            mesocycleId: _activeMesocycle!.id,
+            mesocycleSlotId: _activeMesocycleSlot?.id,
+            weekNumber: _activeMesocycle!.currentWeek,
+            isDeload: _activeMesocycle!.isDeloadWeek,
+          );
+      if (context.mounted) {
+        completedCheckIn = await showPostWorkoutCheckInSheet(
+          context: context,
+          baseCheckIn: baseCheckIn,
+          muscles: muscles,
+          workoutTitle: _activeWorkoutName,
+        );
+      }
+      completedCheckIn ??= baseCheckIn;
+    }
+
+    bool advancedMesocycleWeek = false;
+    MesocycleProvider? mesocycleProvider;
+    if (context.mounted) {
+      try {
+        mesocycleProvider =
+            Provider.of<MesocycleProvider>(context, listen: false);
+      } catch (_) {
+        mesocycleProvider = null;
+      }
+    }
 
     try {
       final dbHelper = DatabaseHelper.instance;
@@ -155,6 +205,16 @@ class WorkoutState extends ChangeNotifier {
 
       await dbHelper.checkAndUpdatePersonalBests(workoutId);
 
+      if (completedCheckIn != null) {
+        final linkedCheckIn = completedCheckIn.copyWith(workoutId: workoutId);
+        if (mesocycleProvider != null) {
+          advancedMesocycleWeek = await mesocycleProvider
+              .recordCompletedSessionCheckIn(linkedCheckIn);
+        } else {
+          await dbHelper.insertWorkoutCheckIn(linkedCheckIn);
+        }
+      }
+
       if (_userPreferences.healthConnectEnabled &&
           _userPreferences.healthConnectAutoSync) {
         await HealthConnectService.instance
@@ -172,22 +232,36 @@ class WorkoutState extends ChangeNotifier {
     notifyListeners();
     cancelWorkout();
 
-    if (AppleHealthShortcutService.isAppleShortcutPlatform &&
-        _userPreferences.appleHealthShortcutEnabled &&
-        context.mounted) {
+    if (context.mounted) {
       final messenger = ScaffoldMessenger.maybeOf(context);
-      messenger?.showSnackBar(
-        SnackBar(
-          duration: const Duration(seconds: 8),
-          content: const Text('Workout saved!'),
-          action: SnackBarAction(
-            label: 'Log to Apple Health',
-            onPressed: () {
-              AppleHealthShortcutService.instance.logWorkout(completedWorkout);
-            },
+      if (AppleHealthShortcutService.isAppleShortcutPlatform &&
+          _userPreferences.appleHealthShortcutEnabled) {
+        messenger?.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 8),
+            content: Text(
+              advancedMesocycleWeek
+                  ? 'Workout saved & mesocycle advanced to next week!'
+                  : 'Workout saved!',
+            ),
+            action: SnackBarAction(
+              label: 'Log to Apple Health',
+              onPressed: () {
+                AppleHealthShortcutService.instance
+                    .logWorkout(completedWorkout);
+              },
+            ),
           ),
-        ),
-      );
+        );
+      } else if (advancedMesocycleWeek) {
+        final nextWeekLabel =
+            mesocycleProvider?.activeMesocycle?.weekLabel ?? 'the next week';
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text('Week complete! Advanced to $nextWeekLabel.'),
+          ),
+        );
+      }
     }
   }
 
@@ -250,6 +324,10 @@ class WorkoutState extends ChangeNotifier {
     _isWorkoutActive = false;
     _exercises.clear();
     _workoutStartTime = null;
+    _activeMesocycle = null;
+    _activeMesocycleSlot = null;
+    _pendingPreCheckIn = null;
+    _activeWorkoutName = null;
     notifyListeners();
   }
 
@@ -372,6 +450,7 @@ class WorkoutState extends ChangeNotifier {
 
   void startWorkoutFromTemplate(WorkoutTemplate template) {
     startWorkout();
+    _activeWorkoutName = template.name;
     for (var ex in template.exercises) {
       final overlayEx = OverlayExercise(name: ex.name);
       if (ex.sets.isEmpty) {
@@ -396,6 +475,48 @@ class WorkoutState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Starts an autoregulated mesocycle workout populated with targets computed
+  /// by [PeriodizationEngine.buildWorkoutPlan].
+  void startMesocycleWorkout({
+    required Mesocycle mesocycle,
+    required MesocycleSlot slot,
+    required List<AutofilledExercisePlan> plans,
+    WorkoutCheckIn? preCheckIn,
+  }) {
+    _exercises.clear();
+    startWorkout();
+    _activeMesocycle = mesocycle;
+    _activeMesocycleSlot = slot;
+    _pendingPreCheckIn = preCheckIn;
+    _activeWorkoutName = '${slot.label} • ${mesocycle.weekLabel}';
+
+    for (final plan in plans) {
+      final overlayEx = OverlayExercise(
+        name: plan.exerciseName,
+        targetRationale: plan.rationale,
+        targetRpe: plan.targetRpe,
+      );
+      if (plan.sets.isEmpty) {
+        overlayEx.addSet(0, 0, const PreviousSetData('0', '0'),
+            rpe: plan.targetRpe);
+      } else {
+        for (final s in plan.sets) {
+          overlayEx.addSet(
+            s.weightGrams,
+            s.reps,
+            PreviousSetData(
+              s.previousWeightGrams.toStringAsFixed(1),
+              s.previousReps.toString(),
+            ),
+            rpe: s.targetRpe,
+          );
+        }
+      }
+      _exercises.add(overlayEx);
+    }
+    notifyListeners();
+  }
+
   ExerciseSet getSet(int exerciseIndex, int setIndex) {
     return _exercises[exerciseIndex].sets[setIndex];
   }
@@ -404,8 +525,14 @@ class WorkoutState extends ChangeNotifier {
 class OverlayExercise {
   final String name;
   final List<ExerciseSet> sets;
+  final String? targetRationale;
+  final int? targetRpe;
 
-  OverlayExercise({required this.name}) : sets = [];
+  OverlayExercise({
+    required this.name,
+    this.targetRationale,
+    this.targetRpe,
+  }) : sets = [];
 
   void addSet(double weight, int reps, PreviousSetData previousData, {int? rpe}) {
     sets.add(

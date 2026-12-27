@@ -86,24 +86,64 @@ class _WorkoutOverlayState extends State<WorkoutOverlay> {
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'Exercises',
-                            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.bold,
+                          if (workoutState.activeMesocycle != null &&
+                              workoutState.activeWorkoutName != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.calendar_today,
+                                    size: 14,
+                                    color:
+                                        Theme.of(context).colorScheme.secondary,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      '${workoutState.activeWorkoutName} • ${workoutState.activeMesocycle!.nutritionPhase.shortLabel}',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .secondary,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                          // The Toggle Button
-                          TextButton.icon(
-                            onPressed: () {
-                              setState(() {
-                                _isEditMode = !_isEditMode;
-                              });
-                            },
-                            icon: Icon(_isEditMode ? Icons.check : Icons.reorder),
-                            label: Text(_isEditMode ? 'Done' : 'Reorder'),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Exercises',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .titleLarge
+                                    ?.copyWith(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                              ),
+                              // The Toggle Button
+                              TextButton.icon(
+                                onPressed: () {
+                                  setState(() {
+                                    _isEditMode = !_isEditMode;
+                                  });
+                                },
+                                icon: Icon(
+                                    _isEditMode ? Icons.check : Icons.reorder),
+                                label: Text(_isEditMode ? 'Done' : 'Reorder'),
+                              ),
+                            ],
                           ),
                         ],
                       ),

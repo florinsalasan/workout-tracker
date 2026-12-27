@@ -152,6 +152,7 @@ Future<DatabaseHelper> setupTestDb() async {
         await db.execute(
           'CREATE INDEX IF NOT EXISTS idx_template_sets_exercise_id ON template_sets (template_exercise_id)',
         );
+        await DatabaseHelper.createPeriodizationTables(db);
       },
       onOpen: (db) async {
         await db.execute('PRAGMA foreign_keys = ON;');

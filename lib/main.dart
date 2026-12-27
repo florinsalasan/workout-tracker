@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:workout_tracker/providers/exercise_provider.dart';
 import 'package:workout_tracker/providers/history_provider.dart';
+import 'package:workout_tracker/providers/mesocycle_provider.dart';
 import 'package:workout_tracker/providers/workout_provider.dart';
 import 'services/db_factory_init.dart';
 import 'services/db_helpers.dart';
@@ -24,6 +25,9 @@ void main() async {
         ChangeNotifierProvider(create: (_) => WorkoutState()),
         ChangeNotifierProvider(create: (_) => ExerciseProvider()),
         ChangeNotifierProvider(create: (_) => HistoryProvider()),
+        ChangeNotifierProvider(
+          create: (_) => MesocycleProvider()..loadMesocycles(),
+        ),
       ],
       child: const MyApp(),
     ),

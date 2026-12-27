@@ -6,6 +6,7 @@ import 'package:workout_tracker/providers/user_preferences_provider.dart';
 import 'package:workout_tracker/services/mass_unit_conversions.dart';
 import '../data/default_exercises.dart';
 import '../models/analytics_models.dart';
+import '../models/periodization_models.dart';
 import '../models/personal_best_milestone.dart';
 import '../models/workout_model.dart';
 import '../models/workout_template_model.dart';
@@ -33,7 +34,7 @@ class DatabaseHelper {
   Future<Database> _initDB(String filePath) async {
     final path = kIsWeb ? filePath : join(await getDatabasesPath(), filePath);
     final db = await openDatabase(path,
-        version: 5, onCreate: _createDB, onUpgrade: _onUpgrade);
+        version: 6, onCreate: _createDB, onUpgrade: _onUpgrade);
     await seedDefaultExercisesAndTags(db);
     return db;
   }
@@ -150,6 +151,69 @@ class DatabaseHelper {
     if (oldVersion < 5) {
       await createIndexes(db);
     }
+    if (oldVersion < 6) {
+      await createPeriodizationTables(db);
+    }
+  }
+
+  static Future<void> createPeriodizationTables(Database db) async {
+    await db.execute('''
+    CREATE TABLE IF NOT EXISTS mesocycles(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      start_date TEXT NOT NULL,
+      end_date TEXT,
+      accumulation_weeks INTEGER NOT NULL DEFAULT 4,
+      include_deload INTEGER NOT NULL DEFAULT 1,
+      current_week INTEGER NOT NULL DEFAULT 1,
+      nutrition_phase TEXT NOT NULL DEFAULT 'deficit',
+      status TEXT NOT NULL DEFAULT 'active',
+      deload_triggered_early INTEGER NOT NULL DEFAULT 0
+    )
+    ''');
+
+    await db.execute('''
+    CREATE TABLE IF NOT EXISTS mesocycle_slots(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      mesocycle_id INTEGER NOT NULL,
+      slot_order INTEGER NOT NULL DEFAULT 0,
+      day_of_week INTEGER,
+      label TEXT NOT NULL,
+      template_id INTEGER NOT NULL,
+      FOREIGN KEY (mesocycle_id) REFERENCES mesocycles (id) ON DELETE CASCADE,
+      FOREIGN KEY (template_id) REFERENCES templates (id) ON DELETE CASCADE
+    )
+    ''');
+
+    await db.execute('''
+    CREATE TABLE IF NOT EXISTS workout_checkins(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      workout_id INTEGER,
+      mesocycle_id INTEGER,
+      mesocycle_slot_id INTEGER,
+      week_number INTEGER,
+      is_deload INTEGER NOT NULL DEFAULT 0,
+      pre_readiness INTEGER,
+      pre_muscle_soreness_json TEXT NOT NULL DEFAULT '{}',
+      post_session_rpe INTEGER,
+      post_fatigue INTEGER,
+      post_muscle_feedback_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (workout_id) REFERENCES completed_workouts (id) ON DELETE CASCADE,
+      FOREIGN KEY (mesocycle_id) REFERENCES mesocycles (id) ON DELETE SET NULL,
+      FOREIGN KEY (mesocycle_slot_id) REFERENCES mesocycle_slots (id) ON DELETE SET NULL
+    )
+    ''');
+
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_mesocycle_slots_meso_id ON mesocycle_slots (mesocycle_id, slot_order)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_workout_checkins_workout_id ON workout_checkins (workout_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_workout_checkins_meso_week ON workout_checkins (mesocycle_id, week_number)',
+    );
   }
 
   Future<void> _createDB(Database db, int version) async {
@@ -272,6 +336,7 @@ class DatabaseHelper {
     ''');
 
     await createIndexes(db);
+    await createPeriodizationTables(db);
     await seedDefaultExercisesAndTags(db);
   }
 
@@ -1464,6 +1529,356 @@ class DatabaseHelper {
 
     points.sort((a, b) => a.date.compareTo(b.date));
     return points;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Periodization: Mesocycles, Weekly Slots, and Pre/Post Workout Check-Ins
+  // ---------------------------------------------------------------------------
+
+  Future<int> insertMesocycle(Mesocycle mesocycle) async {
+    final db = await database;
+    return await db.transaction((txn) async {
+      if (mesocycle.status == MesocycleStatus.active) {
+        await txn.update(
+          'mesocycles',
+          {'status': MesocycleStatus.completed.dbValue},
+          where: 'status = ?',
+          whereArgs: [MesocycleStatus.active.dbValue],
+        );
+      }
+
+      final mesoMap = mesocycle.toMap()..remove('id');
+      final mesoId = await txn.insert('mesocycles', mesoMap);
+
+      for (int i = 0; i < mesocycle.slots.length; i++) {
+        final slot = mesocycle.slots[i];
+        await txn.insert('mesocycle_slots', {
+          'mesocycle_id': mesoId,
+          'slot_order': i,
+          'day_of_week': slot.dayOfWeek,
+          'label': slot.label,
+          'template_id': slot.templateId,
+        });
+      }
+      return mesoId;
+    });
+  }
+
+  Future<void> updateMesocycle(Mesocycle mesocycle,
+      {bool updateSlots = false}) async {
+    if (mesocycle.id == null) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      if (mesocycle.status == MesocycleStatus.active) {
+        await txn.update(
+          'mesocycles',
+          {'status': MesocycleStatus.completed.dbValue},
+          where: 'status = ? AND id != ?',
+          whereArgs: [MesocycleStatus.active.dbValue, mesocycle.id],
+        );
+      }
+
+      final mesoMap = mesocycle.toMap()..remove('id');
+      await txn.update(
+        'mesocycles',
+        mesoMap,
+        where: 'id = ?',
+        whereArgs: [mesocycle.id],
+      );
+
+      if (updateSlots) {
+        final existingRows = await txn.query(
+          'mesocycle_slots',
+          columns: ['id'],
+          where: 'mesocycle_id = ?',
+          whereArgs: [mesocycle.id],
+        );
+        final existingIds =
+            existingRows.map((r) => r['id'] as int).toSet();
+        final keptIds = <int>{};
+
+        for (int i = 0; i < mesocycle.slots.length; i++) {
+          final slot = mesocycle.slots[i];
+          if (slot.id != null && existingIds.contains(slot.id)) {
+            keptIds.add(slot.id!);
+            await txn.update(
+              'mesocycle_slots',
+              {
+                'slot_order': i,
+                'day_of_week': slot.dayOfWeek,
+                'label': slot.label,
+                'template_id': slot.templateId,
+              },
+              where: 'id = ?',
+              whereArgs: [slot.id],
+            );
+          } else {
+            await txn.insert('mesocycle_slots', {
+              'mesocycle_id': mesocycle.id,
+              'slot_order': i,
+              'day_of_week': slot.dayOfWeek,
+              'label': slot.label,
+              'template_id': slot.templateId,
+            });
+          }
+        }
+
+        for (final removedId in existingIds.difference(keptIds)) {
+          await txn.delete(
+            'mesocycle_slots',
+            where: 'id = ?',
+            whereArgs: [removedId],
+          );
+        }
+      }
+    });
+  }
+
+  Future<void> deleteMesocycle(int id) async {
+    final db = await database;
+    await db.delete('mesocycles', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<List<MesocycleSlot>> _getSlotsForMesocycle(
+      DatabaseExecutor db, int mesocycleId) async {
+    final rows = await db.rawQuery('''
+      SELECT ms.*, t.name AS template_name
+      FROM mesocycle_slots ms
+      LEFT JOIN templates t ON t.id = ms.template_id
+      WHERE ms.mesocycle_id = ?
+      ORDER BY ms.slot_order ASC, ms.id ASC
+    ''', [mesocycleId]);
+    return rows.map((r) => MesocycleSlot.fromMap(r)).toList();
+  }
+
+  Future<Mesocycle?> getActiveMesocycle() async {
+    final db = await database;
+    final rows = await db.query(
+      'mesocycles',
+      where: 'status = ?',
+      whereArgs: [MesocycleStatus.active.dbValue],
+      orderBy: 'id DESC',
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final mesoId = rows.first['id'] as int;
+    final slots = await _getSlotsForMesocycle(db, mesoId);
+    return Mesocycle.fromMap(rows.first, slots);
+  }
+
+  Future<Mesocycle?> getMesocycleById(int id) async {
+    final db = await database;
+    final rows = await db.query(
+      'mesocycles',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final slots = await _getSlotsForMesocycle(db, id);
+    return Mesocycle.fromMap(rows.first, slots);
+  }
+
+  Future<List<Mesocycle>> getAllMesocycles() async {
+    final db = await database;
+    final rows = await db.query('mesocycles', orderBy: 'id DESC');
+    final result = <Mesocycle>[];
+    for (final row in rows) {
+      final id = row['id'] as int;
+      final slots = await _getSlotsForMesocycle(db, id);
+      result.add(Mesocycle.fromMap(row, slots));
+    }
+    return result;
+  }
+
+  Future<int> insertWorkoutCheckIn(WorkoutCheckIn checkIn) async {
+    final db = await database;
+    final map = checkIn.toMap()..remove('id');
+    return await db.insert('workout_checkins', map);
+  }
+
+  Future<WorkoutCheckIn?> getWorkoutCheckInForWorkout(int workoutId) async {
+    final db = await database;
+    final rows = await db.query(
+      'workout_checkins',
+      where: 'workout_id = ?',
+      whereArgs: [workoutId],
+      orderBy: 'id DESC',
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return WorkoutCheckIn.fromMap(rows.first);
+  }
+
+  Future<List<WorkoutCheckIn>> getCheckInsForMesocycle(
+    int mesocycleId, {
+    int? weekNumber,
+  }) async {
+    final db = await database;
+    final where = weekNumber != null
+        ? 'mesocycle_id = ? AND week_number = ?'
+        : 'mesocycle_id = ?';
+    final whereArgs =
+        weekNumber != null ? [mesocycleId, weekNumber] : [mesocycleId];
+    final rows = await db.query(
+      'workout_checkins',
+      where: where,
+      whereArgs: whereArgs,
+      orderBy: 'created_at ASC, id ASC',
+    );
+    return rows.map((r) => WorkoutCheckIn.fromMap(r)).toList();
+  }
+
+  Future<List<WorkoutCheckIn>> getRecentCheckIns({int limit = 10}) async {
+    final db = await database;
+    final rows = await db.query(
+      'workout_checkins',
+      orderBy: 'created_at DESC, id DESC',
+      limit: limit,
+    );
+    return rows.map((r) => WorkoutCheckIn.fromMap(r)).toList();
+  }
+
+  /// Fetches tag names grouped by exercise name for a batch of exercises.
+  Future<Map<String, List<String>>> getTagsForExerciseNames(
+      List<String> exerciseNames) async {
+    final uniqueNames = exerciseNames.toSet().toList();
+    if (uniqueNames.isEmpty) return {};
+
+    final db = await database;
+    final placeholders = List.filled(uniqueNames.length, '?').join(', ');
+    final rows = await db.rawQuery('''
+      SELECT e.name AS exercise_name, t.name AS tag_name
+      FROM exercises e
+      JOIN exercise_tag_relations r ON r.exercise_id = e.id
+      JOIN exercise_tags t ON t.id = r.tag_id
+      WHERE e.name IN ($placeholders)
+      ORDER BY t.id ASC
+    ''', uniqueNames);
+
+    final result = <String, List<String>>{};
+    for (final row in rows) {
+      final exName = row['exercise_name'] as String;
+      final tagName = row['tag_name'] as String;
+      result.putIfAbsent(exName, () => []).add(tagName);
+    }
+    return result;
+  }
+
+  /// Returns the most recent non-deload completed sets for an exercise within
+  /// a given mesocycle slot (or across the mesocycle), falling back to the
+  /// most recent overall completed sets for that exercise.
+  Future<List<CompletedSet>> getLastCompletedSetsForMesocycleSlot({
+    required int mesocycleId,
+    required int slotId,
+    required String exerciseName,
+  }) async {
+    final db = await database;
+
+    // 1. Prefer the latest non-deload workout in this exact mesocycle slot
+    final slotRows = await db.rawQuery('''
+      SELECT cs.*
+      FROM completed_sets cs
+      JOIN completed_exercises ce ON cs.exercise_id = ce.id
+      JOIN completed_workouts cw ON ce.workout_id = cw.id
+      JOIN workout_checkins wc ON wc.workout_id = cw.id
+      WHERE ce.name = ?
+        AND wc.mesocycle_id = ?
+        AND wc.mesocycle_slot_id = ?
+        AND wc.is_deload = 0
+        AND cw.id = (
+          SELECT MAX(cw2.id)
+          FROM completed_workouts cw2
+          JOIN completed_exercises ce2 ON cw2.id = ce2.workout_id
+          JOIN workout_checkins wc2 ON wc2.workout_id = cw2.id
+          WHERE ce2.name = ?
+            AND wc2.mesocycle_id = ?
+            AND wc2.mesocycle_slot_id = ?
+            AND wc2.is_deload = 0
+        )
+      ORDER BY cs.id ASC
+    ''', [
+      exerciseName,
+      mesocycleId,
+      slotId,
+      exerciseName,
+      mesocycleId,
+      slotId,
+    ]);
+
+    if (slotRows.isNotEmpty) {
+      return slotRows.map((m) => CompletedSet.fromMap(m)).toList();
+    }
+
+    // 2. Fallback to the latest completed sets for this exercise overall
+    return getLastCompletedSets(exerciseName);
+  }
+
+  /// Returns the first-week (baseline) working set count logged for an exercise
+  /// in a mesocycle slot, if any.
+  Future<int?> getBaselineSetCountForMesocycleSlot({
+    required int mesocycleId,
+    required int slotId,
+    required String exerciseName,
+  }) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT COUNT(cs.id) AS set_count
+      FROM completed_sets cs
+      JOIN completed_exercises ce ON cs.exercise_id = ce.id
+      JOIN completed_workouts cw ON ce.workout_id = cw.id
+      JOIN workout_checkins wc ON wc.workout_id = cw.id
+      WHERE ce.name = ?
+        AND wc.mesocycle_id = ?
+        AND wc.mesocycle_slot_id = ?
+        AND wc.is_deload = 0
+        AND cw.id = (
+          SELECT MIN(cw2.id)
+          FROM completed_workouts cw2
+          JOIN completed_exercises ce2 ON cw2.id = ce2.workout_id
+          JOIN workout_checkins wc2 ON wc2.workout_id = cw2.id
+          WHERE ce2.name = ?
+            AND wc2.mesocycle_id = ?
+            AND wc2.mesocycle_slot_id = ?
+            AND wc2.is_deload = 0
+        )
+    ''', [
+      exerciseName,
+      mesocycleId,
+      slotId,
+      exerciseName,
+      mesocycleId,
+      slotId,
+    ]);
+    if (rows.isEmpty) return null;
+    final count = (rows.first['set_count'] as num?)?.toInt() ?? 0;
+    return count > 0 ? count : null;
+  }
+
+  /// Returns total completed sets per primary/raw exercise for each week in a
+  /// mesocycle (used by the Mesocycle Overview screen).
+  Future<Map<int, Map<String, int>>> getMesocycleWeeklyExerciseSets(
+      int mesocycleId) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT wc.week_number, ce.name AS exercise_name, COUNT(cs.id) AS set_count
+      FROM workout_checkins wc
+      JOIN completed_workouts cw ON cw.id = wc.workout_id
+      JOIN completed_exercises ce ON ce.workout_id = cw.id
+      JOIN completed_sets cs ON cs.exercise_id = ce.id
+      WHERE wc.mesocycle_id = ? AND wc.week_number IS NOT NULL
+      GROUP BY wc.week_number, ce.name
+      ORDER BY wc.week_number ASC
+    ''', [mesocycleId]);
+
+    final byWeek = <int, Map<String, int>>{};
+    for (final row in rows) {
+      final week = (row['week_number'] as num).toInt();
+      final exName = row['exercise_name'] as String;
+      final count = (row['set_count'] as num).toInt();
+      byWeek.putIfAbsent(week, () => {})[exName] = count;
+    }
+    return byWeek;
   }
 }
 
